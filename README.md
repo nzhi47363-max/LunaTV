@@ -14,7 +14,10 @@
 直接打开或拖入「应用程序」文件夹：
 `build/LunaTV.app`
 
-### 2. iPhone / iPad（需安装 Xcode）
+### 2. Android（已编译 APK，立即可用）
+直接从 [Releases](https://github.com/nzhi47363-max/LunaTV/releases/tag/v1.0.0) 下载 `LunaTV-1.0.0-android.apk` 发送到安卓手机安装即可（支持 Android 7.0+，内置 Media3 ExoPlayer + OpenGL ES 实时 AI 画质增强 + 本地智能 m3u8 去广告，无需后端）。
+
+### 3. iPhone / iPad（需安装 Xcode）
 1. 从 Mac App Store 安装 **Xcode**。
 2. 双击打开本目录下的 `LunaTVApp.xcodeproj`。
 3. 选中 `LunaTV` Target → **Signing & Capabilities** → 勾选 *Automatically manage signing*，选择你的 Apple ID（若提示 Bundle ID 被占用，把 `com.lunatv.nativeapp` 改成你自己的唯一标识即可）。
