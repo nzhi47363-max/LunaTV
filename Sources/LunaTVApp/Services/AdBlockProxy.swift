@@ -13,6 +13,16 @@ final class AdBlockProxy {
     private let readySem = DispatchSemaphore(value: 0)
     private var isReady = false
 
+    // 高速并发预取与内存 LRU 缓存（48 MB，显著加快起播与续播缓存速度）
+    private let cacheLock = NSLock()
+    private var segmentCache: [String: UpstreamResponse] = [:]
+    private var cacheOrder: [String] = []
+    private var cacheBytes: Int = 0
+    private let maxCacheBytes: Int = 48 * 1024 * 1024
+    private var inFlightTasks: [String: Task<UpstreamResponse, Error>] = [:]
+    private var playlistSegments: [String] = []
+    private var segmentIndexMap: [String: Int] = [:]
+
     private let directSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 15
@@ -290,10 +300,126 @@ final class AdBlockProxy {
         }
     }
 
+    private func cachedOrFetchSegment(url: URL, rangeHeader: String?) async throws -> UpstreamResponse {
+        // Range 请求直接透传，不走整片缓存
+        if rangeHeader != nil {
+            return try await fetchUpstream(url: url, rangeHeader: rangeHeader)
+        }
+
+        let key = url.absoluteString
+
+        // 1. 命中内存缓存：毫秒级返回
+        cacheLock.lock()
+        if let hit = segmentCache[key] {
+            cacheLock.unlock()
+            schedulePrefetch(after: key)
+            return hit
+        }
+        // 2. 已有正在进行的预取任务：直接复用，避免重复下载
+        if let existing = inFlightTasks[key] {
+            cacheLock.unlock()
+            schedulePrefetch(after: key)
+            return try await existing.value
+        }
+        let task = Task<UpstreamResponse, Error> {
+            try await self.fetchUpstream(url: url, rangeHeader: nil)
+        }
+        inFlightTasks[key] = task
+        cacheLock.unlock()
+
+        schedulePrefetch(after: key)
+
+        do {
+            let res = try await task.value
+            storeInCache(key: key, res: res)
+            return res
+        } catch {
+            cacheLock.lock()
+            inFlightTasks.removeValue(forKey: key)
+            cacheLock.unlock()
+            throw error
+        }
+    }
+
+    private func storeInCache(key: String, res: UpstreamResponse) {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        inFlightTasks.removeValue(forKey: key)
+        guard res.statusCode >= 200 && res.statusCode < 300, !res.body.isEmpty, res.body.count < 16 * 1024 * 1024 else {
+            return
+        }
+        if let old = segmentCache[key] {
+            cacheBytes -= old.body.count
+            cacheOrder.removeAll { $0 == key }
+        }
+        segmentCache[key] = res
+        cacheOrder.append(key)
+        cacheBytes += res.body.count
+        while cacheBytes > maxCacheBytes, !cacheOrder.isEmpty {
+            let oldest = cacheOrder.removeFirst()
+            if let removed = segmentCache.removeValue(forKey: oldest) {
+                cacheBytes -= removed.body.count
+            }
+        }
+    }
+
+    private func registerPlaylistSegments(_ urls: [String]) {
+        cacheLock.lock()
+        playlistSegments = urls
+        segmentIndexMap.removeAll(keepingCapacity: true)
+        for (i, u) in urls.enumerated() {
+            segmentIndexMap[u] = i
+        }
+        cacheLock.unlock()
+        // 拿到播放列表瞬间，立刻并发预取前 3 个分片，极大缩短首帧起播时间
+        prefetchURLs(Array(urls.prefix(3)))
+    }
+
+    private func schedulePrefetch(after currentURL: String) {
+        cacheLock.lock()
+        let idx = segmentIndexMap[currentURL]
+        let list = playlistSegments
+        cacheLock.unlock()
+        guard let i = idx else { return }
+        let start = i + 1
+        let end = min(list.count, start + 3)
+        guard start < end else { return }
+        prefetchURLs(Array(list[start..<end]))
+    }
+
+    private func prefetchURLs(_ urls: [String]) {
+        for uStr in urls {
+            guard let url = URL(string: uStr) else { continue }
+            cacheLock.lock()
+            let alreadyHave = segmentCache[uStr] != nil || inFlightTasks[uStr] != nil
+            if alreadyHave {
+                cacheLock.unlock()
+                continue
+            }
+            let task = Task<UpstreamResponse, Error> {
+                try await self.fetchUpstream(url: url, rangeHeader: nil)
+            }
+            inFlightTasks[uStr] = task
+            cacheLock.unlock()
+
+            Task.detached(priority: .utility) { [weak self] in
+                guard let self = self else { return }
+                do {
+                    let res = try await task.value
+                    self.storeInCache(key: uStr, res: res)
+                } catch {
+                    self.cacheLock.lock()
+                    self.inFlightTasks.removeValue(forKey: uStr)
+                    self.cacheLock.unlock()
+                }
+            }
+        }
+    }
+
     private func serveBinary(conn: NWConnection, targetURL: URL, method: String, rangeHeader: String?) async {
         do {
             let effectiveRange = rangeHeader ?? (method == "HEAD" ? "bytes=0-0" : nil)
-            let upstream = try await fetchUpstream(url: targetURL, rangeHeader: effectiveRange)
+            let upstream = try await cachedOrFetchSegment(url: targetURL, rangeHeader: effectiveRange)
             let statusText = upstream.statusCode == 206 ? "206 Partial Content" : "\(upstream.statusCode) OK"
             sendResponse(
                 conn: conn,
@@ -444,6 +570,7 @@ final class AdBlockProxy {
         let dominantSig = sigDur.max(by: { $0.value < $1.value })?.key ?? ""
 
         var out: [String] = headerLines
+        var keptSegmentURLs: [String] = []
         let multiSection = sections.count > 1
 
         for sec in sections where !sec.segments.isEmpty {
@@ -459,9 +586,13 @@ final class AdBlockProxy {
             }
             for seg in kept {
                 out.append(contentsOf: seg.lines)
+                keptSegmentURLs.append(seg.resolvedURL)
             }
         }
         out.append(contentsOf: footerLines)
+        if !keptSegmentURLs.isEmpty {
+            registerPlaylistSegments(keptSegmentURLs)
+        }
         return out.joined(separator: "\n")
     }
 

@@ -199,6 +199,7 @@ struct PlayerView: View {
                         Text(mode.label).tag(mode)
                     }
                 }
+                .labelsHidden()
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 260)
 
@@ -320,6 +321,8 @@ struct PlayerView: View {
         statusMessage = "正在加载 \(currentItem.sourceName) · \(ep.title)..."
         let asset = AVURLAsset(url: url)
         let item = AVPlayerItem(asset: asset)
+        item.preferredForwardBufferDuration = 30
+        item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
 
         let outputAttrs: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
@@ -328,6 +331,7 @@ struct PlayerView: View {
         item.add(output)
         videoOutput = output
 
+        player.automaticallyWaitsToMinimizeStalling = false
         player.replaceCurrentItem(with: item)
         if seconds > 2 {
             player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
