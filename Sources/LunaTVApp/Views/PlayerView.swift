@@ -377,6 +377,9 @@ struct PlayerView: View {
                 duration = dur
             }
             isPlaying = player.rate > 0
+            if let err = player.currentItem?.error {
+                statusMessage = "播放出错: \(err.localizedDescription)（可尝试切换上方播放源）"
+            }
         }
     }
 

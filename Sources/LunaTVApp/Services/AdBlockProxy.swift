@@ -1,23 +1,33 @@
 import Foundation
 import Network
 
-/// 本地轻量级 HLS 智能去广告代理（基于 Apple Network.framework，零第三方依赖，iOS / iPadOS / macOS 通用）
-/// 仅拦截和清洗 .m3u8 播放列表，视频分片 (.ts) 仍由 AVPlayer 直接高速拉取，几乎零内存与 CPU 开销。
+/// 本地轻量级 HLS 直连 & 智能去广告代理（基于 Apple Network.framework，零第三方依赖，iOS / iPadOS / macOS 通用）
+/// 1. 绕过系统代理直连国内视频 CDN（解决 Mac 开启 Clash/Mihomo 系统代理时 AVPlayer 拉流超时的问题）；
+/// 2. 自动清洗 .m3u8 中的插播广告分片，并重写子列表、密钥和 .ts 分片走本机直连中转。
 final class AdBlockProxy {
     static let shared = AdBlockProxy()
 
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "lunatv.adblock.proxy", qos: .userInitiated)
     private(set) var port: UInt16 = 0
+    private let readySem = DispatchSemaphore(value: 0)
+    private var isReady = false
 
     private let directSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 12
-        cfg.timeoutIntervalForResource = 20
-        // Bypass system proxy on macOS/iOS so domestic video CDNs load directly when possible
-        cfg.connectionProxyDictionary = [:]
+        cfg.timeoutIntervalForRequest = 15
+        cfg.timeoutIntervalForResource = 60
+        // 强制绕过系统代理，直接连接国内视频 CDN
+        cfg.connectionProxyDictionary = [
+            "HTTPEnable": 0,
+            "HTTPSEnable": 0,
+            "SOCKSEnable": 0,
+            "ProxyAutoConfigEnable": 0
+        ]
+        cfg.httpMaximumConnectionsPerHost = 12
         cfg.httpAdditionalHeaders = [
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
+            "Accept": "*/*"
         ]
         return URLSession(configuration: cfg)
     }()
@@ -33,8 +43,13 @@ final class AdBlockProxy {
             params.allowLocalEndpointReuse = true
             let l = try NWListener(using: params, on: .any)
             l.stateUpdateHandler = { [weak self] state in
+                guard let self = self else { return }
                 if case .ready = state, let p = l.port?.rawValue {
-                    self?.port = p
+                    self.port = p
+                    if !self.isReady {
+                        self.isReady = true
+                        self.readySem.signal()
+                    }
                 }
             }
             l.newConnectionHandler = { [weak self] conn in
@@ -47,36 +62,73 @@ final class AdBlockProxy {
         }
     }
 
-    func proxiedURL(for originalURL: String, enableAdBlock: Bool) -> URL? {
-        guard enableAdBlock, port > 0 else {
-            return URL(string: originalURL)
+    private func ensurePort() -> UInt16 {
+        if port == 0 {
+            start()
+            _ = readySem.wait(timeout: .now() + 2.0)
         }
+        return port
+    }
+
+    func proxiedURL(for originalURL: String, enableAdBlock: Bool) -> URL? {
+        let p = ensurePort()
+        guard p > 0 else { return URL(string: originalURL) }
         var comps = URLComponents()
         comps.scheme = "http"
         comps.host = "127.0.0.1"
-        comps.port = Int(port)
+        comps.port = Int(p)
         comps.path = "/playlist.m3u8"
-        comps.queryItems = [URLQueryItem(name: "url", value: originalURL)]
+        comps.queryItems = [
+            URLQueryItem(name: "url", value: originalURL),
+            URLQueryItem(name: "adblock", value: enableAdBlock ? "1" : "0")
+        ]
         return comps.url
+    }
+
+    private func segmentProxyURL(for originalURL: String) -> String {
+        let p = port
+        guard p > 0 else { return originalURL }
+        var comps = URLComponents()
+        comps.scheme = "http"
+        comps.host = "127.0.0.1"
+        comps.port = Int(p)
+        comps.path = "/seg"
+        comps.queryItems = [URLQueryItem(name: "url", value: originalURL)]
+        return comps.url?.absoluteString ?? originalURL
     }
 
     private func handleConnection(_ conn: NWConnection) {
         conn.start(queue: queue)
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, _, error in
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 32768) { [weak self] data, _, _, error in
             guard let self = self, let data = data, error == nil,
-                  let reqText = String(data: data, encoding: .utf8),
-                  let firstLine = reqText.components(separatedBy: "\r\n").first else {
+                  let reqText = String(data: data, encoding: .utf8) else {
                 conn.cancel()
                 return
             }
 
+            let lines = reqText.components(separatedBy: "\r\n")
+            guard let firstLine = lines.first else {
+                conn.cancel()
+                return
+            }
             let parts = firstLine.components(separatedBy: " ")
             guard parts.count >= 2 else {
                 self.sendResponse(conn: conn, status: "400 Bad Request", contentType: "text/plain", body: Data())
                 return
             }
 
+            let method = parts[0].uppercased()
             let pathAndQuery = parts[1]
+
+            // Parse optional Range header from AVPlayer
+            var rangeHeader: String?
+            for line in lines.dropFirst() {
+                if line.lowercased().hasPrefix("range:") {
+                    rangeHeader = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                    break
+                }
+            }
+
             guard let comps = URLComponents(string: "http://127.0.0.1\(pathAndQuery)"),
                   let targetStr = comps.queryItems?.first(where: { $0.name == "url" })?.value,
                   let targetURL = URL(string: targetStr) else {
@@ -84,62 +136,225 @@ final class AdBlockProxy {
                 return
             }
 
+            let isSegment = comps.path == "/seg"
+            let enableAdBlock = comps.queryItems?.first(where: { $0.name == "adblock" })?.value != "0"
+
             Task {
-                await self.serveCleanedM3U8(conn: conn, targetURL: targetURL)
+                if isSegment {
+                    await self.serveBinary(conn: conn, targetURL: targetURL, method: method, rangeHeader: rangeHeader)
+                } else {
+                    await self.serveM3U8(conn: conn, targetURL: targetURL, method: method, enableAdBlock: enableAdBlock)
+                }
             }
         }
     }
 
-    private func serveCleanedM3U8(conn: NWConnection, targetURL: URL) async {
+    private struct UpstreamResponse {
+        let statusCode: Int
+        let finalURL: URL
+        let contentType: String
+        let contentRange: String?
+        let body: Data
+    }
+
+    private func fetchUpstream(url: URL, rangeHeader: String?) async throws -> UpstreamResponse {
+        #if os(macOS)
+        return try await withCheckedThrowingContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+                var args = [
+                    "--noproxy", "*",
+                    "-sS", "-L",
+                    "--max-time", "20",
+                    "-A", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
+                    "-D", "-"
+                ]
+                if let r = rangeHeader {
+                    args.append(contentsOf: ["-H", "Range: \(r)"])
+                }
+                args.append(url.absoluteString)
+                proc.arguments = args
+
+                let outPipe = Pipe()
+                proc.standardOutput = outPipe
+                proc.standardError = Pipe()
+
+                do {
+                    try proc.run()
+                    let raw = outPipe.fileHandleForReading.readDataToEndOfFile()
+                    proc.waitUntilExit()
+                    guard proc.terminationStatus == 0, !raw.isEmpty else {
+                        cont.resume(throwing: URLError(.cannotConnectToHost))
+                        return
+                    }
+
+                    // Parse final HTTP response headers (after any 3xx redirects)
+                    let sep = Data("\r\n\r\n".utf8)
+                    var offset = 0
+                    var lastHeaderStr = ""
+                    var finalURL = url
+                    while let range = raw.range(of: sep, in: offset..<raw.count) {
+                        let hdrData = raw.subdata(in: offset..<range.lowerBound)
+                        guard let hdrStr = String(data: hdrData, encoding: .utf8),
+                              hdrStr.hasPrefix("HTTP/") else {
+                            break
+                        }
+                        lastHeaderStr = hdrStr
+                        for line in hdrStr.components(separatedBy: "\r\n") {
+                            if line.lowercased().hasPrefix("location:") {
+                                let loc = line.dropFirst(9).trimmingCharacters(in: .whitespaces)
+                                if let next = URL(string: loc, relativeTo: finalURL)?.absoluteURL {
+                                    finalURL = next
+                                }
+                            }
+                        }
+                        offset = range.upperBound
+                        // If not a 3xx redirect, stop consuming headers
+                        let firstLine = hdrStr.components(separatedBy: "\r\n").first ?? ""
+                        let codeStr = firstLine.components(separatedBy: " ").dropFirst().first ?? "200"
+                        let code = Int(codeStr) ?? 200
+                        if !(300..<400).contains(code) {
+                            break
+                        }
+                    }
+
+                    let body = raw.subdata(in: offset..<raw.count)
+                    let lines = lastHeaderStr.components(separatedBy: "\r\n")
+                    let codeStr = (lines.first ?? "").components(separatedBy: " ").dropFirst().first ?? "200"
+                    let statusCode = Int(codeStr) ?? 200
+                    var contentType = "application/octet-stream"
+                    var contentRange: String?
+                    for line in lines.dropFirst() {
+                        let lower = line.lowercased()
+                        if lower.hasPrefix("content-type:") {
+                            contentType = line.dropFirst(13).trimmingCharacters(in: .whitespaces)
+                        } else if lower.hasPrefix("content-range:") {
+                            contentRange = line.dropFirst(14).trimmingCharacters(in: .whitespaces)
+                        }
+                    }
+
+                    cont.resume(returning: UpstreamResponse(
+                        statusCode: statusCode,
+                        finalURL: finalURL,
+                        contentType: contentType,
+                        contentRange: contentRange,
+                        body: body
+                    ))
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+        #else
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        if let r = rangeHeader {
+            req.setValue(r, forHTTPHeaderField: "Range")
+        }
+        let (data, response) = try await directSession.data(for: req)
+        let http = response as? HTTPURLResponse
+        return UpstreamResponse(
+            statusCode: http?.statusCode ?? 200,
+            finalURL: response.url ?? url,
+            contentType: http?.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream",
+            contentRange: http?.value(forHTTPHeaderField: "Content-Range"),
+            body: data
+        )
+        #endif
+    }
+
+    private func serveM3U8(conn: NWConnection, targetURL: URL, method: String, enableAdBlock: Bool) async {
+        // 许多视频 CDN 会对 HEAD 请求返回 403，因此上游一律使用 GET
+        if method == "HEAD" {
+            sendResponse(conn: conn, status: "200 OK", contentType: "application/vnd.apple.mpegurl; charset=utf-8", body: Data(), isHead: true)
+            return
+        }
         do {
-            let (data, response) = try await directSession.data(from: targetURL)
-            let finalURL = response.url ?? targetURL
-            guard let text = String(data: data, encoding: .utf8),
+            let upstream = try await fetchUpstream(url: targetURL, rangeHeader: nil)
+            let data = upstream.body
+            let finalURL = upstream.finalURL
+
+            guard upstream.statusCode >= 200 && upstream.statusCode < 300,
+                  let text = String(data: data, encoding: .utf8),
                   text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") else {
-                sendResponse(conn: conn, status: "200 OK", contentType: "application/vnd.apple.mpegurl", body: data)
+                sendResponse(conn: conn, status: "\(upstream.statusCode) OK", contentType: upstream.contentType, body: data)
                 return
             }
 
-            let cleaned = cleanAndRewriteM3U8(text, baseURL: finalURL)
+            let cleaned = cleanAndRewriteM3U8(text, baseURL: finalURL, enableAdBlock: enableAdBlock)
             let body = Data(cleaned.utf8)
             sendResponse(conn: conn, status: "200 OK", contentType: "application/vnd.apple.mpegurl; charset=utf-8", body: body)
         } catch {
-            // Fallback: redirect AVPlayer to original URL
-            let header = "HTTP/1.1 302 Found\r\nLocation: \(targetURL.absoluteString)\r\nConnection: close\r\n\r\n"
-            conn.send(content: Data(header.utf8), completion: .contentProcessed { _ in conn.cancel() })
+            sendResponse(conn: conn, status: "502 Bad Gateway", contentType: "text/plain", body: Data("Upstream error".utf8))
         }
     }
 
-    private func sendResponse(conn: NWConnection, status: String, contentType: String, body: Data) {
-        let headers = [
+    private func serveBinary(conn: NWConnection, targetURL: URL, method: String, rangeHeader: String?) async {
+        do {
+            let effectiveRange = rangeHeader ?? (method == "HEAD" ? "bytes=0-0" : nil)
+            let upstream = try await fetchUpstream(url: targetURL, rangeHeader: effectiveRange)
+            let statusText = upstream.statusCode == 206 ? "206 Partial Content" : "\(upstream.statusCode) OK"
+            sendResponse(
+                conn: conn,
+                status: statusText,
+                contentType: upstream.contentType.isEmpty ? "video/mp2t" : upstream.contentType,
+                body: method == "HEAD" ? Data() : upstream.body,
+                contentRange: upstream.contentRange,
+                isHead: method == "HEAD"
+            )
+        } catch {
+            sendResponse(conn: conn, status: "502 Bad Gateway", contentType: "text/plain", body: Data())
+        }
+    }
+
+    private func sendResponse(
+        conn: NWConnection,
+        status: String,
+        contentType: String,
+        body: Data,
+        contentLengthOverride: Int? = nil,
+        contentRange: String? = nil,
+        isHead: Bool = false
+    ) {
+        var headerLines = [
             "HTTP/1.1 \(status)",
             "Content-Type: \(contentType)",
-            "Content-Length: \(body.count)",
+            "Content-Length: \(contentLengthOverride ?? body.count)",
+            "Accept-Ranges: bytes",
             "Access-Control-Allow-Origin: *",
-            "Cache-Control: no-cache",
-            "Connection: close",
-            "",
-            ""
-        ].joined(separator: "\r\n")
-        var payload = Data(headers.utf8)
-        payload.append(body)
+            "Cache-Control: no-cache"
+        ]
+        if let cr = contentRange {
+            headerLines.append("Content-Range: \(cr)")
+        }
+        headerLines.append("Connection: close")
+        headerLines.append("")
+        headerLines.append("")
+
+        var payload = Data(headerLines.joined(separator: "\r\n").utf8)
+        if !isHead {
+            payload.append(body)
+        }
         conn.send(content: payload, completion: .contentProcessed { _ in
             conn.cancel()
         })
     }
 
-    // MARK: - Smart M3U8 Ad Filter
+    // MARK: - Smart M3U8 Ad Filter + Local Direct Rewrite
 
     private static let adKeywords = ["adjump", "advert", "guanggao", "sponsor", "preroll", "midroll", "/ad/", "/ads/"]
 
-    private func cleanAndRewriteM3U8(_ content: String, baseURL: URL) -> String {
+    private func cleanAndRewriteM3U8(_ content: String, baseURL: URL, enableAdBlock: Bool) -> String {
         // Master playlist: rewrite sub-playlist URLs back through our local proxy
         if content.contains("#EXT-X-STREAM-INF") && !content.contains("#EXTINF:") {
             return content.components(separatedBy: .newlines).map { line -> String in
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
-                guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { return line }
+                guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else {
+                    return rewriteTagURI(line, baseURL: baseURL, isPlaylist: true, enableAdBlock: enableAdBlock)
+                }
                 if let resolved = URL(string: trimmed, relativeTo: baseURL)?.absoluteURL,
-                   let proxied = proxiedURL(for: resolved.absoluteString, enableAdBlock: true) {
+                   let proxied = proxiedURL(for: resolved.absoluteString, enableAdBlock: enableAdBlock) {
                     return proxied.absoluteString
                 }
                 return line
@@ -191,17 +406,17 @@ final class AdBlockProxy {
                 continue
             }
             if !inBody {
-                headerLines.append(rewriteTagURI(line, baseURL: baseURL))
+                headerLines.append(rewriteTagURI(line, baseURL: baseURL, isPlaylist: false, enableAdBlock: enableAdBlock))
                 continue
             }
             if trimmed.hasPrefix("#") {
-                pendingLines.append(rewriteTagURI(line, baseURL: baseURL))
+                pendingLines.append(rewriteTagURI(line, baseURL: baseURL, isPlaylist: false, enableAdBlock: enableAdBlock))
                 continue
             }
 
-            // Segment URI line -> resolve to absolute URL
+            // Segment URI line -> resolve and route through local direct /seg proxy
             let resolved = URL(string: trimmed, relativeTo: baseURL)?.absoluteURL.absoluteString ?? trimmed
-            pendingLines.append(resolved)
+            pendingLines.append(segmentProxyURL(for: resolved))
             let lower = resolved.lowercased()
             let isExplicitAd = Self.adKeywords.contains(where: { lower.contains($0) })
             let sig = segmentSignature(resolved)
@@ -220,7 +435,6 @@ final class AdBlockProxy {
         }
         if let cur = currentSection { sections.append(cur) }
 
-        // Dominant signature by total duration
         var sigDur: [String: Double] = [:]
         for sec in sections {
             for seg in sec.segments where !seg.isExplicitAd {
@@ -235,10 +449,10 @@ final class AdBlockProxy {
         for sec in sections where !sec.segments.isEmpty {
             let totalDur = sec.segments.reduce(0) { $0 + $1.duration }
             let hasDominant = sec.segments.contains(where: { $0.signature == dominantSig })
-            if multiSection && !dominantSig.isEmpty && !hasDominant && totalDur <= 65 && sec.segments.count <= 25 {
+            if enableAdBlock && multiSection && !dominantSig.isEmpty && !hasDominant && totalDur <= 65 && sec.segments.count <= 25 {
                 continue
             }
-            let kept = sec.segments.filter { !$0.isExplicitAd }
+            let kept = enableAdBlock ? sec.segments.filter { !$0.isExplicitAd } : sec.segments
             if kept.isEmpty { continue }
             if sec.hadDiscontinuity && out.count > headerLines.count {
                 out.append("#EXT-X-DISCONTINUITY")
@@ -251,7 +465,7 @@ final class AdBlockProxy {
         return out.joined(separator: "\n")
     }
 
-    private func rewriteTagURI(_ line: String, baseURL: URL) -> String {
+    private func rewriteTagURI(_ line: String, baseURL: URL, isPlaylist: Bool, enableAdBlock: Bool) -> String {
         guard let range = line.range(of: "URI=\""),
               let endQuote = line[range.upperBound...].firstIndex(of: "\"") else {
             return line
@@ -260,7 +474,13 @@ final class AdBlockProxy {
         guard let resolved = URL(string: rawURI, relativeTo: baseURL)?.absoluteURL.absoluteString else {
             return line
         }
-        return line.replacingCharacters(in: range.upperBound..<endQuote, with: resolved)
+        let replacement: String
+        if isPlaylist, let proxied = proxiedURL(for: resolved, enableAdBlock: enableAdBlock)?.absoluteString {
+            replacement = proxied
+        } else {
+            replacement = segmentProxyURL(for: resolved)
+        }
+        return line.replacingCharacters(in: range.upperBound..<endQuote, with: replacement)
     }
 
     private func segmentSignature(_ urlStr: String) -> String {
