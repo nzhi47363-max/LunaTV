@@ -1,0 +1,297 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0000010000000000000001 /* LunaTVApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* LunaTVApp.swift */; };
+		AA0000010000000000000002 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000002 /* Models.swift */; };
+		AA0000010000000000000003 /* StorageService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000003 /* StorageService.swift */; };
+		AA0000010000000000000004 /* SourceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000004 /* SourceService.swift */; };
+		AA0000010000000000000005 /* AdBlockProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000005 /* AdBlockProxy.swift */; };
+		AA0000010000000000000006 /* Anime4KCNNShaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000006 /* Anime4KCNNShaders.swift */; };
+		AA0000010000000000000007 /* MetalVideoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000007 /* MetalVideoView.swift */; };
+		AA0000010000000000000008 /* PlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000008 /* PlayerView.swift */; };
+		AA0000010000000000000009 /* PosterCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000009 /* PosterCard.swift */; };
+		AA0000010000000000000010 /* DiscoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000010 /* DiscoverView.swift */; };
+		AA0000010000000000000011 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000011 /* SearchView.swift */; };
+		AA0000010000000000000012 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000012 /* LibraryView.swift */; };
+		AA0000010000000000000013 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000013 /* SettingsView.swift */; };
+		AA0000010000000000000014 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000015 /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		BB0000010000000000000000 /* LunaTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LunaTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000010000000000000001 /* LunaTVApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LunaTVApp.swift; sourceTree = "<group>"; };
+		BB0000010000000000000002 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		BB0000010000000000000003 /* StorageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageService.swift; sourceTree = "<group>"; };
+		BB0000010000000000000004 /* SourceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceService.swift; sourceTree = "<group>"; };
+		BB0000010000000000000005 /* AdBlockProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdBlockProxy.swift; sourceTree = "<group>"; };
+		BB0000010000000000000006 /* Anime4KCNNShaders.swift */ = {isa = PBXBuildFile; lastKnownFileType = sourcecode.swift; path = Anime4KCNNShaders.swift; sourceTree = "<group>"; };
+		BB0000010000000000000007 /* MetalVideoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalVideoView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000008 /* PlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000009 /* PosterCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosterCard.swift; sourceTree = "<group>"; };
+		BB0000010000000000000010 /* DiscoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000011 /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000012 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000013 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB0000010000000000000015 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		CC0000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				CC0000010000000000000002 /* Sources */,
+				CC0000010000000000000007 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		CC0000010000000000000002 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000014 /* Info.plist */,
+				BB0000010000000000000015 /* Assets.xcassets */,
+				CC0000010000000000000003 /* LunaTVApp */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		CC0000010000000000000003 /* LunaTVApp */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000001 /* LunaTVApp.swift */,
+				CC0000010000000000000004 /* Models */,
+				CC0000010000000000000005 /* Services */,
+				CC0000010000000000000006 /* Views */,
+			);
+			path = LunaTVApp;
+			sourceTree = "<group>";
+		};
+		CC0000010000000000000004 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000002 /* Models.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		CC0000010000000000000005 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000003 /* StorageService.swift */,
+				BB0000010000000000000004 /* SourceService.swift */,
+				BB0000010000000000000005 /* AdBlockProxy.swift */,
+				BB0000010000000000000006 /* Anime4KCNNShaders.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		CC0000010000000000000006 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000007 /* MetalVideoView.swift */,
+				BB0000010000000000000008 /* PlayerView.swift */,
+				BB0000010000000000000009 /* PosterCard.swift */,
+				BB0000010000000000000010 /* DiscoverView.swift */,
+				BB0000010000000000000011 /* SearchView.swift */,
+				BB0000010000000000000012 /* LibraryView.swift */,
+				BB0000010000000000000013 /* SettingsView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		CC0000010000000000000007 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000000 /* LunaTV.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		DD0000010000000000000001 /* LunaTV */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EE0000010000000000000002 /* Build configuration list for PBXNativeTarget "LunaTV" */;
+			buildPhases = (
+				FF0000010000000000000001 /* Sources */,
+				FF0000010000000000000002 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LunaTV;
+			productName = LunaTV;
+			productReference = BB0000010000000000000000 /* LunaTV.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		DD0000010000000000000002 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+			};
+			buildConfigurationList = EE0000010000000000000001 /* Build configuration list for PBXProject "LunaTVApp" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"zh-Hans",
+				en,
+			);
+			mainGroup = CC0000010000000000000001;
+			productRefGroup = CC0000010000000000000007 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				DD0000010000000000000001 /* LunaTV */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		FF0000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000010000000000000001 /* LunaTVApp.swift in Sources */,
+				AA0000010000000000000002 /* Models.swift in Sources */,
+				AA0000010000000000000003 /* StorageService.swift in Sources */,
+				AA0000010000000000000004 /* SourceService.swift in Sources */,
+				AA0000010000000000000005 /* AdBlockProxy.swift in Sources */,
+				AA0000010000000000000006 /* Anime4KCNNShaders.swift in Sources */,
+				AA0000010000000000000007 /* MetalVideoView.swift in Sources */,
+				AA0000010000000000000008 /* PlayerView.swift in Sources */,
+				AA0000010000000000000009 /* PosterCard.swift in Sources */,
+				AA0000010000000000000010 /* DiscoverView.swift in Sources */,
+				AA0000010000000000000011 /* SearchView.swift in Sources */,
+				AA0000010000000000000012 /* LibraryView.swift in Sources */,
+				AA0000010000000000000013 /* SettingsView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+		FF0000010000000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000010000000000000014 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		EE0000010000000000000010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				SDKROOT = auto;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		EE0000010000000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				SDKROOT = auto;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		EE0000010000000000000020 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Sources/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = LunaTV;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lunatv.nativeapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		EE0000010000000000000021 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Sources/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = LunaTV;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lunatv.nativeapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		EE0000010000000000000001 /* Build configuration list for PBXProject "LunaTVApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EE0000010000000000000010 /* Debug */,
+				EE0000010000000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EE0000010000000000000002 /* Build configuration list for PBXNativeTarget "LunaTV" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EE0000010000000000000020 /* Debug */,
+				EE0000010000000000000021 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = DD0000010000000000000002 /* Project object */;
+}
