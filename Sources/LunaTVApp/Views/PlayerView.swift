@@ -1,6 +1,9 @@
 import SwiftUI
 import AVKit
 import AVFoundation
+#if os(macOS)
+import AppKit
+#endif
 
 struct PlayerView: View {
     @EnvironmentObject private var store: AppStore
@@ -23,6 +26,7 @@ struct PlayerView: View {
     @State private var duration: Double = 0
     @State private var isSeeking = false
     @State private var showControls = true
+    @State private var isFullscreen = false
     @State private var timeObserver: Any?
     @State private var statusMessage: String = ""
     @State private var loadStartedAt: Date = Date()
@@ -37,41 +41,64 @@ struct PlayerView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                playerSection
-                controlBarSection
-                sourcePickerSection
-                episodeGridSection
-                if !currentItem.blurb.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("简介")
-                            .font(.headline)
-                        Text(currentItem.blurb)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+        Group {
+            if isFullscreen {
+                fullscreenPlayerView
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        playerSection
+                        controlBarSection
+                        sourcePickerSection
+                        episodeGridSection
+                        if !currentItem.blurb.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("简介")
+                                    .font(.headline)
+                                Text(currentItem.blurb)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal)
+                        }
                     }
-                    .padding(.horizontal)
+                    .padding(.bottom, 32)
                 }
             }
-            .padding(.bottom, 32)
         }
-        .navigationTitle(currentItem.title)
+        .navigationTitle(isFullscreen ? "" : currentItem.title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(isFullscreen ? .hidden : .visible, for: .navigationBar)
+        .toolbar(isFullscreen ? .hidden : .visible, for: .tabBar)
+        .statusBarHidden(isFullscreen)
+        #else
+        .toolbar(isFullscreen ? .hidden : .visible, for: .windowToolbar)
         #endif
         .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button {
-                    store.toggleFavorite(currentItem)
-                } label: {
-                    Label(
-                        store.isFavorite(currentItem) ? "已收藏" : "收藏",
-                        systemImage: store.isFavorite(currentItem) ? "heart.fill" : "heart"
-                    )
-                    .foregroundStyle(store.isFavorite(currentItem) ? .red : .primary)
+            if !isFullscreen {
+                ToolbarItem(placement: .automatic) {
+                    Button {
+                        store.toggleFavorite(currentItem)
+                    } label: {
+                        Label(
+                            store.isFavorite(currentItem) ? "已收藏" : "收藏",
+                            systemImage: store.isFavorite(currentItem) ? "heart.fill" : "heart"
+                        )
+                        .foregroundStyle(store.isFavorite(currentItem) ? .red : .primary)
+                    }
                 }
             }
+        }
+        .onChange(of: isFullscreen) { full in
+            #if os(macOS)
+            if let win = NSApp.keyWindow {
+                let isCurrentlyFull = win.styleMask.contains(.fullScreen)
+                if full != isCurrentlyFull {
+                    win.toggleFullScreen(nil)
+                }
+            }
+            #endif
         }
         .onAppear {
             enhanceMode = store.defaultEnhanceMode
@@ -87,6 +114,11 @@ struct PlayerView: View {
             installTimeObserver()
         }
         .onDisappear {
+            #if os(macOS)
+            if isFullscreen, let win = NSApp.keyWindow, win.styleMask.contains(.fullScreen) {
+                win.toggleFullScreen(nil)
+            }
+            #endif
             saveProgressNow()
             removeTimeObserver()
             player.pause()
@@ -94,17 +126,58 @@ struct PlayerView: View {
         }
     }
 
+    // MARK: - Fullscreen Player
+
+    private var fullscreenPlayerView: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            playerCoreView
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+        // 按 Esc 键快速退出全屏
+        .background(
+            Button("") { isFullscreen = false }
+                .keyboardShortcut(.escape, modifiers: [])
+                .opacity(0)
+        )
+    }
+
     // MARK: - Player Section
 
-    private var playerSection: some View {
+    private var playerCoreView: some View {
         ZStack {
             Color.black
             if enhanceMode == .off {
                 VideoPlayer(player: player)
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isFullscreen.toggle()
+                            }
+                        } label: {
+                            Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(8)
+                                .background(.black.opacity(0.55), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(12)
+                    }
+                    Spacer()
+                }
             } else {
                 MetalEnhancedPlayerView(videoOutput: videoOutput, mode: enhanceMode)
                     .contentShape(Rectangle())
-                    .onTapGesture {
+                    .onTapGesture(count: 2) {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isFullscreen.toggle()
+                        }
+                    }
+                    .onTapGesture(count: 1) {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             showControls.toggle()
                         }
@@ -114,10 +187,14 @@ struct PlayerView: View {
                 }
             }
         }
-        .aspectRatio(16 / 9, contentMode: .fit)
-        .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .padding(.horizontal)
+    }
+
+    private var playerSection: some View {
+        playerCoreView
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal)
     }
 
     private var enhancedOverlayControls: some View {
@@ -188,6 +265,18 @@ struct PlayerView: View {
                 Text(formatTime(duration))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.white)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isFullscreen.toggle()
+                    }
+                } label: {
+                    Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(6)
+                }
+                .buttonStyle(.plain)
+                .help(isFullscreen ? "退出全屏 (Esc)" : "全屏播放")
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
@@ -212,6 +301,16 @@ struct PlayerView: View {
                 .frame(maxWidth: 260)
 
                 Spacer()
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isFullscreen = true
+                    }
+                } label: {
+                    Label("全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.bordered)
 
                 Toggle(isOn: $autoFailoverOn) {
                     Text("自动切源")
