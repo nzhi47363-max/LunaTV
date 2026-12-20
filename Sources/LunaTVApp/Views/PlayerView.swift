@@ -8,18 +8,26 @@ struct PlayerView: View {
     @State private var currentEpisodeIndex: Int = 0
     @State private var enhanceMode: EnhanceMode = .balanced
     @State private var adBlockOn: Bool = true
+    @State private var autoFailoverOn: Bool = true
     @State private var alternativeSources: [VideoItem] = []
     @State private var loadingSources = false
+    @State private var sourceLatencies: [String: Int] = [:] // >0: ms, -1: 不可用
+    @State private var failedSourceIds: Set<String> = []
+    @State private var isFailingOver = false
 
     @State private var player = AVPlayer()
     @State private var videoOutput: AVPlayerItemVideoOutput?
     @State private var isPlaying = false
+    @State private var userWantsPlay = true
     @State private var currentTime: Double = 0
     @State private var duration: Double = 0
     @State private var isSeeking = false
     @State private var showControls = true
     @State private var timeObserver: Any?
     @State private var statusMessage: String = ""
+    @State private var loadStartedAt: Date = Date()
+    @State private var lastProgressAt: Date = Date()
+    @State private var lastObservedTime: Double = -1
 
     init(item: VideoItem, initialEpisodeIndex: Int? = nil) {
         _currentItem = State(initialValue: item)
@@ -205,6 +213,13 @@ struct PlayerView: View {
 
                 Spacer()
 
+                Toggle(isOn: $autoFailoverOn) {
+                    Text("自动切源")
+                        .font(.subheadline)
+                }
+                .toggleStyle(.switch)
+                .fixedSize()
+
                 Toggle(isOn: $adBlockOn) {
                     Text("智能去广告")
                         .font(.subheadline)
@@ -242,9 +257,12 @@ struct PlayerView: View {
                     let allSources = ([currentItem] + alternativeSources.filter { $0.id != currentItem.id })
                     ForEach(allSources) { src in
                         let selected = src.id == currentItem.id
+                        let lat = sourceLatencies[src.id]
+                        let isDead = lat == -1 || failedSourceIds.contains(src.id)
                         Button {
                             guard !selected else { return }
                             let pos = currentTime
+                            failedSourceIds.remove(src.id)
                             currentItem = src
                             let safeIdx = min(currentEpisodeIndex, max(0, src.episodes.count - 1))
                             currentEpisodeIndex = safeIdx
@@ -253,13 +271,22 @@ struct PlayerView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(src.sourceName)
                                     .font(.subheadline.weight(.semibold))
-                                Text("\(src.episodes.count) 集")
-                                    .font(.caption2)
-                                    .opacity(0.8)
+                                HStack(spacing: 4) {
+                                    Text("\(src.episodes.count) 集")
+                                    if isDead {
+                                        Text("· 失效")
+                                            .foregroundStyle(selected ? Color.white : Color.red)
+                                    } else if let ms = lat, ms > 0 {
+                                        Text(String(format: "· %.1fs", Double(ms) / 1000.0))
+                                            .foregroundStyle(selected ? Color.white : Color.green)
+                                    }
+                                }
+                                .font(.caption2)
+                                .opacity(0.85)
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .background(selected ? Color.green : Color.secondary.opacity(0.15))
+                            .background(selected ? Color.green : (isDead ? Color.red.opacity(0.12) : Color.secondary.opacity(0.15)))
                             .foregroundStyle(selected ? .white : .primary)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         }
@@ -283,8 +310,11 @@ struct PlayerView: View {
                 ForEach(Array(currentItem.episodes.enumerated()), id: \.offset) { idx, ep in
                     let isCurrent = idx == currentEpisodeIndex
                     Button {
+                        failedSourceIds.removeAll()
+                        sourceLatencies.removeAll()
                         currentEpisodeIndex = idx
                         loadEpisode(at: idx, seekTo: 0)
+                        probeAlternativeSources(forEpisode: idx)
                     } label: {
                         Text(ep.title)
                             .font(.caption.weight(isCurrent ? .bold : .regular))
@@ -318,6 +348,12 @@ struct PlayerView: View {
             return
         }
 
+        duration = 0
+        lastObservedTime = -1
+        loadStartedAt = Date()
+        lastProgressAt = Date()
+        userWantsPlay = true
+
         statusMessage = "正在加载 \(currentItem.sourceName) · \(ep.title)..."
         let asset = AVURLAsset(url: url)
         let item = AVPlayerItem(asset: asset)
@@ -345,21 +381,125 @@ struct PlayerView: View {
         loadingSources = true
         let title = currentItem.title
         let enabled = store.enabledSources
+        let epIdx = currentEpisodeIndex
         Task {
             let found = await SourceService.shared.search(query: title, sources: enabled)
             let filtered = found.filter { $0.title.contains(title) || title.contains($0.title) }
             await MainActor.run {
                 alternativeSources = filtered
                 loadingSources = false
+                probeAlternativeSources(forEpisode: epIdx)
+            }
+        }
+    }
+
+    private func probeAlternativeSources(forEpisode epIdx: Int) {
+        let candidates = ([currentItem] + alternativeSources.filter { $0.id != currentItem.id })
+            .filter { epIdx < $0.episodes.count }
+        guard !candidates.isEmpty else { return }
+
+        Task {
+            await withTaskGroup(of: (String, Bool, Int).self) { group in
+                for src in candidates {
+                    let u = src.episodes[epIdx].url
+                    let sid = src.id
+                    group.addTask {
+                        let (ok, ms) = await AdBlockProxy.shared.quickProbe(urlString: u)
+                        return (sid, ok, ms)
+                    }
+                }
+                for await (sid, ok, ms) in group {
+                    await MainActor.run {
+                        sourceLatencies[sid] = ok ? ms : -1
+                        if !ok {
+                            failedSourceIds.insert(sid)
+                        }
+                        // 如果当前正在播放的源刚被探测出 404/403 不可用，立刻自动切源（< 2 秒）
+                        if !ok && sid == currentItem.id && autoFailoverOn && !isFailingOver && duration == 0 {
+                            triggerAutoFailover(reason: "线路无响应/403/404")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func triggerAutoFailover(reason: String) {
+        guard autoFailoverOn, !isFailingOver else { return }
+        isFailingOver = true
+        let brokenName = currentItem.sourceName
+        let brokenId = currentItem.id
+        let epIdx = currentEpisodeIndex
+        let resumePos = currentTime
+        failedSourceIds.insert(brokenId)
+        sourceLatencies[brokenId] = -1
+        statusMessage = "\(brokenName) \(reason)，正在自动切换最快可用线路..."
+
+        let allCandidates = alternativeSources.filter {
+            $0.id != brokenId && !failedSourceIds.contains($0.id) && epIdx < $0.episodes.count
+        }
+
+        Task {
+            // 优先从已测活通过的源里选延迟最低的
+            var best: (VideoItem, Int)?
+            let knownGood = allCandidates.compactMap { src -> (VideoItem, Int)? in
+                if let ms = sourceLatencies[src.id], ms > 0 { return (src, ms) }
+                return nil
+            }.sorted { $0.1 < $1.1 }
+
+            if let first = knownGood.first {
+                best = first
+            } else if !allCandidates.isEmpty {
+                // 尚未测活完毕：并发竞速，取最快返回 HTTP 200 #EXTM3U 的源
+                var probed: [(VideoItem, Int)] = []
+                await withTaskGroup(of: (VideoItem, Bool, Int).self) { group in
+                    for src in allCandidates {
+                        let u = src.episodes[epIdx].url
+                        group.addTask {
+                            let (ok, ms) = await AdBlockProxy.shared.quickProbe(urlString: u)
+                            return (src, ok, ms)
+                        }
+                    }
+                    for await (src, ok, ms) in group {
+                        await MainActor.run {
+                            sourceLatencies[src.id] = ok ? ms : -1
+                            if !ok { failedSourceIds.insert(src.id) }
+                        }
+                        if ok {
+                            probed.append((src, ms))
+                            if best == nil {
+                                best = (src, ms)
+                            }
+                        }
+                    }
+                }
+                if let fastest = probed.min(by: { $0.1 < $1.1 }) {
+                    best = fastest
+                }
+            }
+
+            await MainActor.run {
+                isFailingOver = false
+                if let (winner, ms) = best {
+                    currentItem = winner
+                    loadEpisode(at: epIdx, seekTo: resumePos)
+                    let secStr = String(format: "%.1fs", Double(ms) / 1000.0)
+                    statusMessage = "\(brokenName) 不可用，已自动切换至 \(winner.sourceName) (\(secStr))"
+                } else {
+                    statusMessage = "\(brokenName) \(reason)，当前暂无其他可用线路（请检查代理或手动换源）"
+                }
             }
         }
     }
 
     private func togglePlayPause() {
         if isPlaying {
+            userWantsPlay = false
             player.pause()
             isPlaying = false
         } else {
+            userWantsPlay = true
+            lastProgressAt = Date()
             player.play()
             isPlaying = true
         }
@@ -374,15 +514,39 @@ struct PlayerView: View {
     private func installTimeObserver() {
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
+            let now = Date()
+            let cur = time.seconds.isFinite ? time.seconds : 0
             if !isSeeking {
-                currentTime = time.seconds.isFinite ? time.seconds : 0
+                currentTime = cur
             }
             if let dur = player.currentItem?.duration.seconds, dur.isFinite, dur > 0 {
                 duration = dur
             }
             isPlaying = player.rate > 0
+
+            if abs(cur - lastObservedTime) > 0.15 {
+                lastObservedTime = cur
+                lastProgressAt = now
+            }
+
+            // 1. 立即捕获 404 / 403 / 502 等错误并自动切源
             if let err = player.currentItem?.error {
-                statusMessage = "播放出错: \(err.localizedDescription)（可尝试切换上方播放源）"
+                if autoFailoverOn && !isFailingOver && !alternativeSources.isEmpty {
+                    triggerAutoFailover(reason: "播放出错")
+                } else {
+                    statusMessage = "播放出错: \(err.localizedDescription)（可尝试切换上方播放源）"
+                }
+                return
+            }
+
+            // 2. 起播超过 4 秒仍无时长/黑屏 -> 自动切源
+            if autoFailoverOn && !isFailingOver && userWantsPlay && !alternativeSources.isEmpty {
+                if duration == 0 && now.timeIntervalSince(loadStartedAt) >= 4.0 {
+                    triggerAutoFailover(reason: "起播超时")
+                } else if duration > 0 && !isSeeking && now.timeIntervalSince(lastProgressAt) >= 7.0 {
+                    // 3. 播放中途卡顿超过 7 秒无进度 -> 自动切源并无缝续播
+                    triggerAutoFailover(reason: "缓冲卡顿")
+                }
             }
         }
     }

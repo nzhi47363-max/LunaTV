@@ -13,12 +13,12 @@ final class AdBlockProxy {
     private let readySem = DispatchSemaphore(value: 0)
     private var isReady = false
 
-    // 高速并发预取与内存 LRU 缓存（48 MB，显著加快起播与续播缓存速度）
+    // 高速 6 路并发预取与 96 MB 内存 LRU 缓存（突破免费 CDN 单连接限速）
     private let cacheLock = NSLock()
     private var segmentCache: [String: UpstreamResponse] = [:]
     private var cacheOrder: [String] = []
     private var cacheBytes: Int = 0
-    private let maxCacheBytes: Int = 48 * 1024 * 1024
+    private let maxCacheBytes: Int = 96 * 1024 * 1024
     private var inFlightTasks: [String: Task<UpstreamResponse, Error>] = [:]
     private var playlistSegments: [String] = []
     private var segmentIndexMap: [String: Int] = [:]
@@ -167,7 +167,25 @@ final class AdBlockProxy {
         let body: Data
     }
 
-    private func fetchUpstream(url: URL, rangeHeader: String?) async throws -> UpstreamResponse {
+    /// 快速探测某条 m3u8 线路是否可用（HTTP 200 且返回有效 #EXTM3U），返回 (是否可用, 耗时毫秒)
+    func quickProbe(urlString: String) async -> (ok: Bool, latencyMs: Int) {
+        guard let url = URL(string: urlString) else { return (false, 9999) }
+        let start = Date()
+        do {
+            let res = try await fetchUpstream(url: url, rangeHeader: nil, timeoutSeconds: 4)
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            if res.statusCode >= 200 && res.statusCode < 300,
+               let text = String(data: res.body.prefix(256), encoding: .utf8),
+               text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") {
+                return (true, ms)
+            }
+            return (false, ms)
+        } catch {
+            return (false, Int(Date().timeIntervalSince(start) * 1000))
+        }
+    }
+
+    private func fetchUpstream(url: URL, rangeHeader: String?, timeoutSeconds: Int = 20) async throws -> UpstreamResponse {
         #if os(macOS)
         return try await withCheckedThrowingContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -176,7 +194,7 @@ final class AdBlockProxy {
                 var args = [
                     "--noproxy", "*",
                     "-sS", "-L",
-                    "--max-time", "20",
+                    "--max-time", "\(timeoutSeconds)",
                     "-A", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
                     "-D", "-"
                 ]
@@ -371,8 +389,8 @@ final class AdBlockProxy {
             segmentIndexMap[u] = i
         }
         cacheLock.unlock()
-        // 拿到播放列表瞬间，立刻并发预取前 3 个分片，极大缩短首帧起播时间
-        prefetchURLs(Array(urls.prefix(3)))
+        // 拿到播放列表瞬间，立刻 6 路并发预取前 6 个分片
+        prefetchURLs(Array(urls.prefix(6)))
     }
 
     private func schedulePrefetch(after currentURL: String) {
@@ -382,7 +400,7 @@ final class AdBlockProxy {
         cacheLock.unlock()
         guard let i = idx else { return }
         let start = i + 1
-        let end = min(list.count, start + 3)
+        let end = min(list.count, start + 6)
         guard start < end else { return }
         prefetchURLs(Array(list[start..<end]))
     }
